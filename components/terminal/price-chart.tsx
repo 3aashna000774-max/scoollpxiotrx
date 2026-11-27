@@ -8,14 +8,37 @@ import { Panel, StatusDot } from './panel'
 import { TFS, TF_LABEL, VIEWPORT, type Tf } from '@/lib/xau/constants'
 import { emaSeries } from '@/lib/xau/indicators'
 import { num, px } from '@/lib/xau/format'
-import type { CandleFill, Confluence, LockedSignal, ScalpCard, XBar } from '@/lib/xau/types'
+import type { CandleFill, Confluence, LockedSignal, ScalpCard, TfQuant, XBar } from '@/lib/xau/types'
 import { cn } from '@/lib/utils'
 
-type Props = { bars: XBar[]; tf: Tf; onTfChange: (tf: Tf) => void; live: boolean; tick: number; confluence: Confluence; locked: LockedSignal | null; trailSl: number; preview?: ScalpCard['preview']; fill?: CandleFill | null }
+type Props = {
+  bars: XBar[]
+  tf: Tf
+  onTfChange: (tf: Tf) => void
+  live: boolean
+  tick: number
+  confluence: Confluence
+  locked: LockedSignal | null
+  trailSl: number
+  preview?: ScalpCard['preview']
+  fill?: CandleFill | null
+  quant?: TfQuant | null
+}
+
+type OverlayKey = 'ema' | 'vwap' | 'pdhl' | 'asian' | 'vpoc' | 'ob' | 'fvg'
+const OVERLAY_LABELS: { key: OverlayKey; label: string }[] = [
+  { key: 'ema', label: 'EMA' },
+  { key: 'vwap', label: 'VWAP' },
+  { key: 'pdhl', label: 'PDH/L' },
+  { key: 'asian', label: 'ASIAN' },
+  { key: 'vpoc', label: 'VPOC' },
+  { key: 'ob', label: 'OB' },
+  { key: 'fvg', label: 'FVG' },
+]
 
 const t = (ms: number) => (ms / 1000) as UTCTimestamp
 
-export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live, tick, confluence, locked, trailSl, preview, fill }: Props) {
+export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live, tick, confluence, locked, trailSl, preview, fill, quant }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
   const candles = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -23,6 +46,10 @@ export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live,
   const emas = useRef<ISeriesApi<'Line'>[]>([])
   const shape = useRef({ tf: '', first: 0, length: 0 })
   const [expanded, setExpanded] = useState(false)
+  const [overlays, setOverlays] = useState<Record<OverlayKey, boolean>>({
+    ema: true, vwap: true, pdhl: true, asian: true, vpoc: true, ob: true, fvg: true,
+  })
+  const toggleOverlay = (k: OverlayKey) => setOverlays(prev => ({ ...prev, [k]: !prev[k] }))
   const last = bars.at(-1)
 
   useEffect(() => {
@@ -46,6 +73,10 @@ export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live,
   useEffect(() => {
     if (tick > 0) candles.current?.applyOptions({ priceFormat: { type: 'price', precision: Math.max(0, -Math.floor(Math.log10(tick))), minMove: tick } })
   }, [tick])
+
+  useEffect(() => {
+    emas.current.forEach(s => s.applyOptions({ visible: overlays.ema }))
+  }, [overlays.ema])
 
   useEffect(() => {
     const series = candles.current
@@ -72,19 +103,47 @@ export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live,
     shape.current = { tf, first: bars[0].ts, length: bars.length }
   }, [bars, tf])
 
-  const levelKey = [confluence.pdh, confluence.pdl, confluence.utc_vwap?.toFixed(1), confluence.vwap_upper_1sd?.toFixed(1), confluence.vwap_lower_1sd?.toFixed(1), confluence.vwap_upper_2sd?.toFixed(1), confluence.vwap_lower_2sd?.toFixed(1), locked?.signal_id, trailSl, locked ? '' : preview?.ideal.toFixed(1), fill?.nearest_bull?.id, fill?.nearest_bull?.top, fill?.nearest_bear?.id, fill?.nearest_bear?.bottom].join('|')
+  const levelKey = [
+    overlays.vwap, overlays.pdhl, overlays.asian, overlays.vpoc, overlays.ob, overlays.fvg,
+    confluence.pdh, confluence.pdl, confluence.asian_high, confluence.asian_low,
+    confluence.vp.poc, confluence.vp.vah, confluence.vp.val,
+    confluence.utc_vwap?.toFixed(1), confluence.vwap_upper_1sd?.toFixed(1), confluence.vwap_lower_1sd?.toFixed(1), confluence.vwap_upper_2sd?.toFixed(1), confluence.vwap_lower_2sd?.toFixed(1),
+    locked?.signal_id, trailSl, locked ? '' : preview?.ideal.toFixed(1),
+    fill?.nearest_bull?.id, fill?.nearest_bull?.top, fill?.nearest_bear?.id, fill?.nearest_bear?.bottom,
+    quant?.order_block?.side, quant?.order_block?.top, quant?.order_block?.bottom,
+  ].join('|')
+
   useEffect(() => {
     const series = candles.current
     if (!series) return
     const lines: IPriceLine[] = []
     const add = (price: number | null | undefined, color: string, title: string, style = LineStyle.Dashed) => { if (price && price > 0) lines.push(series.createPriceLine({ price, color, title, lineWidth: 1, lineStyle: style, axisLabelVisible: true })) }
-    add(confluence.pdh, '#c9a2f2', 'PDH', LineStyle.Solid)
-    add(confluence.pdl, '#c9a2f2', 'PDL', LineStyle.Solid)
-    add(confluence.utc_vwap, '#7fb7f5', 'VWAP', LineStyle.Solid)
-    add(confluence.vwap_upper_1sd, '#7fb7f560', '+1SD', LineStyle.Dotted)
-    add(confluence.vwap_lower_1sd, '#7fb7f560', '-1SD', LineStyle.Dotted)
-    add(confluence.vwap_upper_2sd, '#7fb7f540', '+2SD', LineStyle.Dotted)
-    add(confluence.vwap_lower_2sd, '#7fb7f540', '-2SD', LineStyle.Dotted)
+    if (overlays.pdhl) {
+      add(confluence.pdh, '#c9a2f2', 'PDH', LineStyle.Solid)
+      add(confluence.pdl, '#c9a2f2', 'PDL', LineStyle.Solid)
+    }
+    if (overlays.asian) {
+      add(confluence.asian_high, '#f59e0b80', 'ASIAN H', LineStyle.Dotted)
+      add(confluence.asian_low, '#f59e0b80', 'ASIAN L', LineStyle.Dotted)
+    }
+    if (overlays.vpoc && confluence.vp.ready) {
+      add(confluence.vp.poc, '#dfbb70', 'VPOC', LineStyle.Solid)
+      add(confluence.vp.vah, '#dfbb7055', 'VAH', LineStyle.SparseDotted)
+      add(confluence.vp.val, '#dfbb7055', 'VAL', LineStyle.SparseDotted)
+    }
+    if (overlays.vwap) {
+      add(confluence.utc_vwap, '#7fb7f5', 'VWAP', LineStyle.Solid)
+      add(confluence.vwap_upper_1sd, '#7fb7f560', '+1SD', LineStyle.Dotted)
+      add(confluence.vwap_lower_1sd, '#7fb7f560', '-1SD', LineStyle.Dotted)
+      add(confluence.vwap_upper_2sd, '#7fb7f540', '+2SD', LineStyle.Dotted)
+      add(confluence.vwap_lower_2sd, '#7fb7f540', '-2SD', LineStyle.Dotted)
+    }
+    if (overlays.ob && quant?.order_block) {
+      const ob = quant.order_block
+      const c = ob.side === 'BULL' ? '#36cba2aa' : '#f27483aa'
+      add(ob.top, c, ob.side === 'BULL' ? 'OB+' : 'OB−', LineStyle.Dashed)
+      add(ob.bottom, c, '', LineStyle.Dashed)
+    }
     if (locked) {
       add(locked.entry_price, '#dfbb70', 'ENTRY')
       add(locked.ideal_entry, '#dfbb70aa', 'IDEAL', LineStyle.Dotted)
@@ -93,10 +152,13 @@ export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live,
       add(locked.tp1_price, '#36cba2', 'TP1')
       add(locked.tp2_price, '#36cba2', 'TP2')
       add(locked.tp3_price, '#36cba2', 'TP3')
+    } else if (preview) {
+      add(preview.ideal, '#dfbb7066', 'IDEAL?', LineStyle.Dotted)
     }
-    else if (preview) add(preview.ideal, '#dfbb7066', 'IDEAL?', LineStyle.Dotted)
-    if (fill?.nearest_bull) { add(fill.nearest_bull.top, '#36cba280', 'FVG+', LineStyle.SparseDotted); add(fill.nearest_bull.bottom, '#36cba250', '', LineStyle.SparseDotted) }
-    if (fill?.nearest_bear) { add(fill.nearest_bear.bottom, '#f2748380', 'FVG−', LineStyle.SparseDotted); add(fill.nearest_bear.top, '#f2748350', '', LineStyle.SparseDotted) }
+    if (overlays.fvg) {
+      if (fill?.nearest_bull) { add(fill.nearest_bull.top, '#36cba280', 'FVG+', LineStyle.SparseDotted); add(fill.nearest_bull.bottom, '#36cba250', '', LineStyle.SparseDotted) }
+      if (fill?.nearest_bear) { add(fill.nearest_bear.bottom, '#f2748380', 'FVG−', LineStyle.SparseDotted); add(fill.nearest_bear.top, '#f2748350', '', LineStyle.SparseDotted) }
+    }
     return () => { if (candles.current === series) lines.forEach(line => series.removePriceLine(line)) }
     // levelKey captures every value used above at display precision.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,28 +166,51 @@ export const PriceChart = memo(function PriceChart({ bars, tf, onTfChange, live,
 
   useEffect(() => { if (!expanded) return; const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setExpanded(false) }; window.addEventListener('keydown', close); return () => window.removeEventListener('keydown', close) }, [expanded])
 
-  return <Panel title="Price action · Solution-A delta" icon={<CandlestickChart className="size-3.5" />} className={cn('chart-panel', expanded && 'chart-expanded')} action={<div className="flex items-center gap-2 text-[10px] font-normal normal-case tracking-normal"><StatusDot live={live} /><span className="text-muted-foreground">XAU-USDT-SWAP</span><Button size="icon-xs" variant="ghost" onClick={() => setExpanded(v => !v)} aria-label={expanded ? 'Collapse chart' : 'Expand chart'}>{expanded ? <Minimize2 /> : <Maximize2 />}</Button></div>}>
-    <div className="chart-toolbar">
+  return <Panel title="Price action · Solution-A delta & institutional levels" icon={<CandlestickChart className="size-3.5" />} className={cn('chart-panel', expanded && 'chart-expanded')} action={<div className="flex items-center gap-2 text-[10px] font-normal normal-case tracking-normal"><StatusDot live={live} /><span className="text-muted-foreground">XAU-USDT-SWAP</span><Button size="icon-xs" variant="ghost" onClick={() => setExpanded(v => !v)} aria-label={expanded ? 'Collapse chart' : 'Expand chart'}>{expanded ? <Minimize2 /> : <Maximize2 />}</Button></div>}>
+    <div className="chart-toolbar flex-wrap gap-y-1.5">
       <div className="flex items-center gap-1 overflow-x-auto" role="group" aria-label="Chart timeframe">{TFS.map(k => <Button key={k} size="xs" variant="ghost" aria-pressed={tf === k} onClick={() => onTfChange(k)} className={cn('h-7 rounded px-2.5 font-mono text-[11px]', tf === k ? 'bg-primary/12 text-primary hover:bg-primary/20' : 'text-muted-foreground')}>{TF_LABEL[k]}</Button>)}</div>
-      <div className="ml-auto flex"><Button size="icon-xs" variant="ghost" aria-label="Reset chart zoom" onClick={() => chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - VIEWPORT[tf]), to: bars.length + 4 })}><RotateCcw /></Button></div>
+      <div className="ml-auto flex items-center gap-1">
+        <div className="hidden items-center gap-1 xl:flex" role="group" aria-label="Chart overlays">
+          {OVERLAY_LABELS.map(o => (
+            <button
+              key={o.key}
+              type="button"
+              aria-pressed={overlays[o.key]}
+              onClick={() => toggleOverlay(o.key)}
+              className={cn(
+                'rounded border px-1.5 py-0.5 font-mono text-[8px] transition-colors',
+                overlays[o.key] ? 'border-primary/45 bg-primary/12 text-primary' : 'border-border text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        <Button size="icon-xs" variant="ghost" aria-label="Reset chart zoom" onClick={() => chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - VIEWPORT[tf]), to: bars.length + 4 })}><RotateCcw /></Button>
+      </div>
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 font-mono text-[10px]">
       <span className="font-medium text-foreground">XAUUSDT <span className="text-muted-foreground">· {TF_LABEL[tf]} · {bars.length} bars</span></span>
       {(['open', 'high', 'low', 'close'] as const).map(k => <span key={k} className="text-muted-foreground">{k[0].toUpperCase()} <span className={last && last.close >= last.open ? 'text-positive' : 'text-negative'}>{px(last?.[k])}</span></span>)}
       <span className="text-muted-foreground">Δ <span className={last && last.delta >= 0 ? 'text-positive' : 'text-negative'}>{last ? num(last.delta, 2, true) : '—'}</span> XAU</span>
       <span className="text-muted-foreground">Vol <span className="text-foreground">{last ? num(last.volume, 1) : '—'}</span></span>
+      {quant?.ready && (
+        <span className={cn('ml-auto rounded border px-1.5 py-0.5 text-[8px]', quant.supertrend_dir === 'LONG' ? 'border-positive/30 text-positive' : 'border-negative/30 text-negative')}>
+          ST {quant.supertrend_dir} {quant.supertrend_level.toFixed(1)}
+        </span>
+      )}
     </div>
     <div className="relative min-h-0 flex-1">
-      <div ref={container} className="absolute inset-0" role="img" aria-label={`Live OKX XAUUSDT ${TF_LABEL[tf]} candlestick chart with order-flow delta, EMA 9/20/50, VWAP bands and PDH/PDL`} />
+      <div ref={container} className="absolute inset-0" role="img" aria-label={`Live OKX XAUUSDT ${TF_LABEL[tf]} candlestick chart with order-flow delta, EMA 9/20/50, VWAP bands, VPOC, Asian High/Low, Order Block and PDH/PDL`} />
       {!bars.length && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-card"><LoaderCircle className="size-5 animate-spin text-primary" /><span className="text-xs text-muted-foreground">SYNCING... hydrating {TF_LABEL[tf]} candles from OKX</span></div>}
     </div>
     <div className="flex flex-wrap items-center gap-4 border-t border-border px-4 py-2.5 text-[10px] text-muted-foreground">
-      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-[#f5d48f]" />EMA 9</span>
-      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-primary" />EMA 20</span>
-      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-chart-3" />EMA 50</span>
-      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-[#7fb7f5]" />00:00 UTC VWAP ±1/2SD</span>
+      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-[#f5d48f]" />EMA 9/20/50</span>
+      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-[#7fb7f5]" />00:00 UTC VWAP ±SD</span>
       <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-[#c9a2f2]" />PDH / PDL</span>
-      <span className="flex items-center gap-1.5"><i className="h-px w-3 border-t border-dotted border-positive" />Open FVG</span>
+      <span className="flex items-center gap-1.5"><i className="h-px w-3 bg-primary" />VPOC / VA</span>
+      <span className="flex items-center gap-1.5"><i className="h-px w-3 border-t border-dotted border-amber-400" />Asian H/L</span>
+      <span className="flex items-center gap-1.5"><i className="h-px w-3 border-t border-dashed border-positive" />OB / FVG</span>
       <span className="flex items-center gap-1.5"><i className="size-2 bg-positive/50" />|Δ| buy − sell</span>
     </div>
   </Panel>

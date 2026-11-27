@@ -8,8 +8,9 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useXauEngine } from '@/hooks/use-xau-engine'
 import { TFS, TF_LABEL, TF_MS, type Tf } from '@/lib/xau/constants'
+import { emptyBacktestReport } from '@/lib/xau/backtest'
 import { emptyConfluence } from '@/lib/xau/confluence'
-import { DEFAULT_SETTINGS } from '@/lib/xau/quant'
+import { DEFAULT_SETTINGS, emptyOrderBookL5, emptyTapeMicro } from '@/lib/xau/quant'
 import { emptyCard, type Consensus } from '@/lib/xau/scalp-cards'
 import { px, SYNCING, utcTime } from '@/lib/xau/format'
 import { cn } from '@/lib/utils'
@@ -19,6 +20,7 @@ import { ConsensusBar } from './consensus-bar'
 import { APlusRadar } from './aplus-radar'
 import { LiquidityPanel, MatrixPanel, VwapPanel } from './flow-panels'
 import { PerformanceAnalyticsPanel, RegimeMatrixPanel, VolumeProfilePanel } from './quant-panels'
+import { MicrostructureSummaryStrip, OrderBookL5Panel, TapeMicroPanel, WalkForwardPanel } from './microstructure-panels'
 import { DiagnosticsPanel, HistoryPanel, TapePanel, TelemetryPanel } from './telemetry-panels'
 import { MethodologyDialog } from './methodology-dialog'
 import { SettingsDialog } from './settings-dialog'
@@ -39,17 +41,23 @@ const views = [
 const EMPTY_CARDS = Object.fromEntries(TFS.map(tf => [tf, emptyCard(tf)])) as Record<Tf, ReturnType<typeof emptyCard>>
 const EMPTY_CONSENSUS: Consensus = { global_aligned_count: 0, global_dir: 'SYNCING', global_signal_agreement_pct: 0, bull_tfs: 0, bear_tfs: 0, ready_tfs: 0 }
 const EMPTY_CONFLUENCE = emptyConfluence()
+const EMPTY_BOOK = emptyOrderBookL5()
+const EMPTY_MICRO = emptyTapeMicro()
+const EMPTY_BACKTEST = emptyBacktestReport()
 
 export function Terminal() {
   const [tf, setTf] = useState<Tf>('5m')
   const [view, setView] = useState<View>('terminal')
   const [methodology, setMethodology] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const { snapshot: s, updateSettings } = useXauEngine()
+  const { snapshot: s, updateSettings, autoCalibrate } = useXauEngine()
 
   const cards = s?.cards ?? EMPTY_CARDS
   const consensus = s?.consensus ?? EMPTY_CONSENSUS
   const confluence = s?.confluence ?? EMPTY_CONFLUENCE
+  const book = s?.book ?? EMPTY_BOOK
+  const micro = s?.micro ?? EMPTY_MICRO
+  const backtest = s?.backtest ?? EMPTY_BACKTEST
   const settings = s?.settings ?? DEFAULT_SETTINGS
   const ctVal = s?.ctVal ?? 0.001
   const now = s?.nowSyncedMs ?? 0
@@ -72,12 +80,12 @@ export function Terminal() {
     <header className="app-header">
       <a href="/" className="flex shrink-0 items-center gap-3" aria-label="Omniscient terminal home"><span className="brand-mark"><Gem className="size-5" strokeWidth={1.5} /></span><span><span className="block text-[14px] font-semibold tracking-[0.18em]">OMNISCIENT<span className="text-primary">.</span></span><span className="mt-1 block text-[8px] tracking-[0.22em] text-muted-foreground">PURE OKX ORDER FLOW</span></span></a>
       <span className="ml-5 hidden h-6 border-l border-border lg:block" />
-      <div className="ml-5 hidden items-center gap-2 lg:flex"><span className="text-[10px] text-muted-foreground">WORKSPACE</span><ChevronRight className="size-3 text-muted-foreground" /><span className="text-[10px]">XAUUSDT scalp engine</span></div>
+      <div className="ml-5 hidden items-center gap-2 lg:flex"><span className="text-[10px] text-muted-foreground">WORKSPACE</span><ChevronRight className="size-3 text-muted-foreground" /><span className="text-[10px]">XAUUSDT A++ scalp engine</span></div>
       <div className="ml-auto flex items-center gap-3 sm:gap-5">
         <Badge variant="outline" className={cn('h-6 gap-1.5 rounded border-border text-[9px] font-normal', live ? 'bg-positive/5 text-positive' : 'bg-primary/5 text-primary')}><StatusDot live={live} />{feed}</Badge>
         <div className="hidden text-right font-mono md:block"><div className="text-[11px] text-foreground">{utcTime(now)} <span className="text-muted-foreground">UTC</span></div><div className="mt-1 text-[8px] text-muted-foreground">CLOCK-SYNCED · {s ? `${s.clockOffsetMs}ms` : SYNCING}</div></div>
         <span className="hidden h-5 border-l border-border sm:block" />
-        <Button size="icon-sm" variant="ghost" onClick={() => setSettingsOpen(true)} aria-label="Configure A+ strategy and risk desk" title="A+ Strategy & Risk Config" className="text-muted-foreground hover:text-primary"><SlidersHorizontal className="size-4!" /></Button>
+        <Button size="icon-sm" variant="ghost" onClick={() => setSettingsOpen(true)} aria-label="Configure A++ strategy and risk desk" title="A++ Strategy & Risk Desk" className="text-muted-foreground hover:text-primary"><SlidersHorizontal className="size-4!" /></Button>
         <Button size="icon-sm" variant="ghost" onClick={() => setMethodology(true)} aria-label="Read methodology" className="text-muted-foreground"><CircleHelp className="size-4!" /></Button>
       </div>
     </header>
@@ -88,7 +96,7 @@ export function Terminal() {
       <div className="workspace-shell">
         <nav className="workspace-nav" aria-label="Terminal sections">
           <div className="flex min-w-0 items-stretch gap-5 overflow-x-auto sm:gap-7">{views.map(item => <button key={item.id} onClick={() => setView(item.id)} aria-current={view === item.id ? 'page' : undefined} className={cn('workspace-tab', view === item.id && 'active')}><item.icon className="size-3" />{item.label}{item.id === 'terminal' && <span className="ml-1 hidden rounded bg-primary/12 px-1.5 py-0.5 font-mono text-[8px] text-primary sm:inline">LIVE</span>}</button>)}</div>
-          <div className="ml-auto hidden shrink-0 items-center gap-2 pl-4 text-[9px] text-muted-foreground lg:flex"><LockKeyhole className="size-3 text-primary" />10-Gate Institutional A+ Signal Lock<Badge variant="outline" className="ml-2 h-4 rounded border-primary/40 px-1 text-[8px] text-primary">v20.0</Badge></div>
+          <div className="ml-auto hidden shrink-0 items-center gap-2 pl-4 text-[9px] text-muted-foreground lg:flex"><LockKeyhole className="size-3 text-primary" />12-Gate Institutional A++ Signal Lock<Badge variant="outline" className="ml-2 h-4 rounded border-primary/40 px-1 text-[8px] text-primary">v21.0</Badge></div>
         </nav>
         <main id="workspace" className="workspace-content">
           <div className="instrument-strip">
@@ -105,11 +113,12 @@ export function Terminal() {
           {s && (s.error || feed === 'STALE_HALT' || feed === 'RECONNECTING') && <Alert className="mb-4 border-primary/20 bg-primary/5 text-primary"><TriangleAlert /><AlertTitle className="text-xs">{feed === 'STALE_HALT' ? 'Feed halted: stale telemetry' : feed === 'RECONNECTING' ? 'Reconnecting to OKX' : 'OKX request issue'}</AlertTitle><AlertDescription className="text-[11px]">{s.error ?? 'New locks are blocked until both sockets are LIVE. Gap healing runs automatically after reconnect.'}</AlertDescription></Alert>}
 
           <div className="flex flex-col gap-4">
-            {(view === 'terminal' || view === 'cards' || view === 'quant') && <APlusRadar cards={cards} confluence={confluence} settings={settings} activeTf={tf} onSelectTf={setTf} onUpdateSettings={updateSettings} onOpenSettings={() => setSettingsOpen(true)} />}
+            {(view === 'terminal' || view === 'cards' || view === 'quant') && <APlusRadar cards={cards} confluence={confluence} book={book} micro={micro} settings={settings} activeTf={tf} onSelectTf={setTf} onUpdateSettings={updateSettings} onOpenSettings={() => setSettingsOpen(true)} />}
             {(view === 'terminal' || view === 'cards') && <ConsensusBar consensus={consensus} cards={cards} active={tf} onSelect={setTf} />}
             {view === 'terminal' && <>
+              <MicrostructureSummaryStrip book={book} micro={micro} />
               <div className="primary-grid">
-                <PriceChart bars={s?.bars[tf] ?? []} tf={tf} onTfChange={setTf} live={live} tick={s?.tickSz ?? 0} confluence={confluence} locked={focus.locked_signal} trailSl={focus.dynamic_trail_sl} preview={focus.preview} fill={focus.fill} />
+                <PriceChart bars={s?.bars[tf] ?? []} tf={tf} onTfChange={setTf} live={live} tick={s?.tickSz ?? 0} confluence={confluence} locked={focus.locked_signal} trailSl={focus.dynamic_trail_sl} preview={focus.preview} fill={focus.fill} quant={focus.quant} />
                 <div className="flex flex-col gap-2">
                   <div className="eyebrow">ACTIVE TIMEFRAME · {TF_LABEL[tf]}</div>
                   <ScalpCardView card={focus} nowMs={now} active large settings={settings} ctVal={ctVal} />
@@ -120,7 +129,9 @@ export function Terminal() {
                 </div>
               </div>
               {cardGrid}
+              <div className="grid gap-4 lg:grid-cols-2"><OrderBookL5Panel book={book} /><TapeMicroPanel micro={micro} /></div>
               <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"><RegimeMatrixPanel cards={cards} active={tf} onSelect={setTf} /><VolumeProfilePanel c={confluence} price={price} /></div>
+              <WalkForwardPanel report={backtest} activeTf={tf} onSelectTf={setTf} onAutoCalibrate={autoCalibrate} />
               <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"><CloseIntelPanel cards={cards} active={tf} onSelect={setTf} /><CandleFillPanel card={focus} /></div>
               <div className="secondary-grid !my-0"><LiquidityPanel c={confluence} /><VwapPanel c={confluence} /><MatrixPanel c={confluence} /></div>
               {s && <div className="grid gap-4 lg:grid-cols-3"><TelemetryPanel s={s} /><TapePanel s={s} /><PerformanceAnalyticsPanel history={s.history} /></div>}
@@ -128,6 +139,7 @@ export function Terminal() {
             </>}
             {view === 'cards' && <>{cardGrid}{s && <HistoryPanel s={s} />}</>}
             {view === 'quant' && <>
+              <WalkForwardPanel report={backtest} activeTf={tf} onSelectTf={setTf} onAutoCalibrate={autoCalibrate} />
               <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"><RegimeMatrixPanel cards={cards} active={tf} onSelect={setTf} /><VolumeProfilePanel c={confluence} price={price} /></div>
               <div className="grid gap-4 lg:grid-cols-2"><ScalpCardView card={focus} nowMs={now} active large settings={settings} ctVal={ctVal} /><PerformanceAnalyticsPanel history={s?.history ?? []} /></div>
               {s && <HistoryPanel s={s} />}
@@ -137,6 +149,7 @@ export function Terminal() {
               <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"><ScalpCardView card={focus} nowMs={now} active large settings={settings} ctVal={ctVal} />{s && <HistoryPanel s={s} />}</div>
             </>}
             {view === 'flow' && <>
+              <div className="grid gap-4 lg:grid-cols-2"><OrderBookL5Panel book={book} /><TapeMicroPanel micro={micro} /></div>
               <div className="secondary-grid !my-0"><LiquidityPanel c={confluence} /><VwapPanel c={confluence} /><MatrixPanel c={confluence} /></div>
               {s && <div className="grid gap-4 lg:grid-cols-2"><TelemetryPanel s={s} /><TapePanel s={s} /></div>}
             </>}
@@ -144,15 +157,15 @@ export function Terminal() {
             {!s && view === 'diagnostics' && <p className="text-xs text-muted-foreground">{SYNCING}</p>}
           </div>
 
-          <div className="workspace-disclaimer"><ShieldCheck className="size-3 shrink-0 text-primary" /><p>Signal Agreement is a rule-based 10-gate institutional confluence score confirmed on candle close, not a probability of profit or guarantee of accuracy. This terminal does not place trades. Trade only with capital you can afford to lose.</p><button onClick={() => setMethodology(true)} className="ml-auto shrink-0 text-primary hover:underline">Methodology <span aria-hidden="true">↗</span></button></div>
+          <div className="workspace-disclaimer"><ShieldCheck className="size-3 shrink-0 text-primary" /><p>Signal Agreement is a rule-based 12-gate institutional confluence score confirmed on candle close, not a probability of profit or guarantee of accuracy. This terminal does not place trades. Trade only with capital you can afford to lose.</p><button onClick={() => setMethodology(true)} className="ml-auto shrink-0 text-primary hover:underline">Methodology <span aria-hidden="true">↗</span></button></div>
         </main>
         <footer className="status-footer">
-          <div className="flex flex-wrap items-center gap-4"><span className="flex items-center gap-1.5"><StatusDot live={live} /><span className={live ? 'text-positive' : 'text-primary'}>{feed}</span></span><span className="hidden sm:inline">OKX V5 · XAU-USDT-SWAP</span><span className="hidden lg:inline">business + public WS · zero polling</span><span className="hidden xl:inline">1m · 3m · 5m · 15m · 30m · 1H · 2H · 4H</span></div>
-          <span className="hidden items-center gap-1.5 sm:flex"><ShieldCheck className="size-3" />No API keys · no synthetic data<span className="mx-2 text-border">|</span><span className="text-primary">OMNISCIENT v20</span></span>
+          <div className="flex flex-wrap items-center gap-4"><span className="flex items-center gap-1.5"><StatusDot live={live} /><span className={live ? 'text-positive' : 'text-primary'}>{feed}</span></span><span className="hidden sm:inline">OKX V5 · XAU-USDT-SWAP</span><span className="hidden lg:inline">business + public WS (books5 + trades) · zero polling</span><span className="hidden xl:inline">1m · 3m · 5m · 15m · 30m · 1H · 2H · 4H</span></div>
+          <span className="hidden items-center gap-1.5 sm:flex"><ShieldCheck className="size-3" />No API keys · no synthetic data<span className="mx-2 text-border">|</span><span className="text-primary">OMNISCIENT v21</span></span>
         </footer>
       </div>
     </div>
     <MethodologyDialog open={methodology} onOpenChange={setMethodology} />
-    <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onUpdate={updateSettings} />
+    <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} settings={settings} onUpdate={updateSettings} onAutoCalibrate={autoCalibrate} />
   </div>
 }

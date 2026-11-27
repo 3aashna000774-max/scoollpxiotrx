@@ -54,6 +54,7 @@ export type IndicatorState = {
 
 export type RegimeType = 'TRENDING_EXPANSION' | 'PULLBACK_IN_TREND' | 'SQUEEZE_COIL' | 'CHOP_RANGE'
 export type StructureType = 'BOS_BULL' | 'BOS_BEAR' | 'CHOCH_BULL' | 'CHOCH_BEAR' | 'NONE'
+export type PdZone = 'DISCOUNT' | 'EQUILIBRIUM' | 'PREMIUM'
 export type OrderBlock = { side: 'BULL' | 'BEAR'; top: number; bottom: number; created_ts: number; mitigated: boolean }
 
 export type TfQuant = {
@@ -67,6 +68,52 @@ export type TfQuant = {
   structure: StructureType
   structure_level: number | null
   order_block: OrderBlock | null
+  squeeze_on: boolean
+  squeeze_fire: boolean
+  supertrend_dir: Direction
+  supertrend_level: number
+  dealing_high: number
+  dealing_low: number
+  pd_pct: number
+  pd_zone: PdZone
+  in_ote: boolean
+  eqh_level: number | null
+  eql_level: number | null
+  ema_slope: number
+}
+
+export type BookLevel = { px: number; qty_xau: number; orders: number; cum_xau: number; is_wall: boolean }
+export type OrderBookL5 = {
+  ready: boolean
+  ts: number
+  bids: BookLevel[]
+  asks: BookLevel[]
+  total_bid_xau: number
+  total_ask_xau: number
+  obi_l5: number
+  microprice: number
+  mid: number
+  microprice_skew_bps: number
+  bid_wall_px: number | null
+  ask_wall_px: number | null
+}
+
+export type TapeMicrostructure = {
+  ready: boolean
+  delta_10s: number
+  delta_30s: number
+  delta_60s: number
+  vol_10s: number
+  vol_60s: number
+  velocity_xau_s: number
+  buy_ratio_60s: number
+  vpin_pct: number
+  whale_threshold_xau: number
+  whale_buy_xau: number
+  whale_sell_xau: number
+  whale_net_xau: number
+  whale_count: number
+  bias: 'AGGRESSIVE_BUY' | 'AGGRESSIVE_SELL' | 'BALANCED'
 }
 
 export type VolumeProfileBin = { price: number; vol: number; delta: number; in_va: boolean; is_poc: boolean }
@@ -87,13 +134,24 @@ export type KillzoneInfo = {
   next_label: string
 }
 
-export type LockProfile = 'A_PLUS_SNIPER' | 'INSTITUTIONAL' | 'STANDARD'
+export type LockProfile = 'A_PP_APEX' | 'A_PLUS_SNIPER' | 'INSTITUTIONAL' | 'STANDARD'
+export type TrailMode = 'BREAKEVEN_TP1' | 'ATR_CHANDELIER' | 'STRUCTURE_TRAIL'
+
 export type TerminalSettings = {
   profile: LockProfile
   killzoneOnly: boolean
+  strictPdZone: boolean
+  strictBookFlow: boolean
+  trailMode: TrailMode
   agreementOffset: number
+  slAtrOffset: number
+  tp1R: number
+  tp2R: number
+  tp3R: number
   accountEquity: number
   riskPct: number
+  leverage: number
+  maxDailyLossR: number
   soundAlerts: boolean
 }
 
@@ -139,10 +197,10 @@ export type CandleFill = {
   prev_candle_mid_filled: boolean
 }
 
-export type GateKey = 'FEED' | 'CLOSE' | 'AGREE' | 'MTF' | 'HTF' | 'REGIME' | 'STRUCT' | 'EXHAUST' | 'SPREAD' | 'ROOM'
+export type GateKey = 'FEED' | 'CLOSE' | 'AGREE' | 'MTF' | 'HTF' | 'REGIME' | 'STRUCT' | 'PD_ZONE' | 'BOOK' | 'EXHAUST' | 'SPREAD' | 'ROOM'
 export type GateCheck = { key: GateKey; label: string; pass: boolean }
-export type Grade = 'A+' | 'A' | 'B'
-export type IdealSource = 'OB_EDGE' | 'FVG_EDGE' | 'CANDLE_50' | 'RISK_33'
+export type Grade = 'A++' | 'A+' | 'A' | 'B'
+export type IdealSource = 'OTE_ZONE' | 'OB_EDGE' | 'FVG_EDGE' | 'VPOC_EDGE' | 'CANDLE_50' | 'RISK_33'
 export type IdealState = 'PENDING' | 'FILLED' | 'MISSED'
 
 export type LockedSignal = {
@@ -242,8 +300,13 @@ export type Confluence = {
   cdl: number | null
   dist_pdh: number | null
   dist_pdl: number | null
+  midnight_open: number | null
   asian_high: number | null
   asian_low: number | null
+  asian_high_sweep: boolean
+  asian_low_sweep: boolean
+  london_high: number | null
+  london_low: number | null
   pdh_sweep: boolean
   pdl_sweep: boolean
   sweep_alert: boolean
@@ -273,3 +336,34 @@ export type Confluence = {
 
 export type Liquidation = { ts: number; side: string; posSide: string; qty_xau: number; bkPx: number }
 export type TapePrint = { id: number; ts: number; px: number; qty_xau: number; side: 'buy' | 'sell' }
+
+export type TfBacktestStats = {
+  tf: Tf
+  bars_tested: number
+  trades: number
+  wins: number
+  losses: number
+  tp1_hits: number
+  tp3_hits: number
+  win_rate_pct: number
+  net_r: number
+  expectancy_r: number
+  profit_factor: number
+  max_dd_r: number
+  avg_hold_bars: number
+  apex_count: number
+}
+
+export type BacktestReport = {
+  ready: boolean
+  computed_at_ms: number
+  per_tf: Record<Tf, TfBacktestStats>
+  total_trades: number
+  total_wins: number
+  win_rate_pct: number
+  net_r: number
+  expectancy_r: number
+  profit_factor: number
+  max_dd_r: number
+  best_tf: Tf | null
+}
