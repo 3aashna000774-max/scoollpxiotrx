@@ -3,12 +3,16 @@ import { computeSessionVolumeProfile, emptyVolumeProfile, getKillzone } from './
 import type { Confluence, IndicatorState, OiRegime, XBar } from './types'
 
 const DAY_MS = 86_400_000
-const ASIAN_END_MS = 8 * 3_600_000
+const ASIAN_END_MS = 7 * 3_600_000
+const LONDON_START_MS = 7 * 3_600_000
+const LONDON_END_MS = 16 * 3_600_000
 const dateKey = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 export const emptyConfluence = (): Confluence => ({
   ready: false, pdh: null, pdl: null, pd_date: null, cdh: null, cdl: null, dist_pdh: null, dist_pdl: null,
-  asian_high: null, asian_low: null, pdh_sweep: false, pdl_sweep: false, sweep_alert: false, sweep_testing: false, sweep_detail: null,
+  midnight_open: null, asian_high: null, asian_low: null, asian_high_sweep: false, asian_low_sweep: false,
+  london_high: null, london_low: null,
+  pdh_sweep: false, pdl_sweep: false, sweep_alert: false, sweep_testing: false, sweep_detail: null,
   utc_vwap: null, vwap_distance: null, vwap_upper_1sd: null, vwap_lower_1sd: null, vwap_upper_2sd: null, vwap_lower_2sd: null,
   cvd: null, cvd_bull_div: false, cvd_bear_div: false, absorption_bull: false, absorption_bear: false, absorption_tf: null,
   oi_regime: 'NEUTRAL', oi_delta_xau: null, oi_price_delta: null, matrix: [],
@@ -41,7 +45,6 @@ function absorption(bars: XBar[]) {
   const range = bar.high - bar.low
   if (!(bar.volume > 2 * avgVol20) || range <= 0 || Math.abs(bar.close - bar.open) > 0.25 * range) return { bull: false, bear: false }
   const clv = (bar.close - bar.low) / range
-  // Aggressive sellers absorbed by passive bids (close holds high) is bullish, and the mirror is bearish.
   return { bull: bar.delta < 0 && clv >= 0.5, bear: bar.delta > 0 && clv <= 0.5 }
 }
 
@@ -77,31 +80,22 @@ export function computeConfluence(
   const today = byDay.get(todayKey)
   if (today) { out.cdh = today.h; out.cdl = today.l }
 
-  if (out.pdh !== null && out.pdl !== null) {
-    for (const tf of ['1m', '5m'] as const) {
-      const list = bars[tf]
-      const prev = list.at(-2)
-      const live = list.at(-1)
-      if (prev?.is_closed) {
-        if (prev.high > out.pdh && prev.close < out.pdh) { out.pdh_sweep = true; out.sweep_detail = `${tf} PDH sweep rejected` }
-        if (prev.low < out.pdl && prev.close > out.pdl) { out.pdl_sweep = true; out.sweep_detail = `${tf} PDL sweep reclaimed` }
-      }
-      if (live && (live.high > out.pdh || live.low < out.pdl)) out.sweep_testing = true
-    }
-    out.sweep_alert = out.pdh_sweep || out.pdl_sweep
-  }
-
-  // 00:00 UTC VWAP + SD bands, CVD and Asian range
+  // 00:00 UTC VWAP + SD bands, CVD, Midnight Open, Asian & London session ranges
   const todays = b1m.filter(b => b.ts >= today0)
+  if (todays.length) out.midnight_open = todays[0].open
   let cumVol = 0, cumPv = 0, cumP2v = 0, cvd = 0
   const cvdSeries: number[] = []
   let asianHigh = -Infinity, asianLow = Infinity
+  let londonHigh = -Infinity, londonLow = Infinity
   for (const b of todays) {
     const tp = (b.high + b.low + b.close) / 3
     cumVol += b.volume; cumPv += tp * b.volume; cumP2v += tp * tp * b.volume
     cvd += b.delta
     cvdSeries.push(cvd)
     if (b.ts < today0 + ASIAN_END_MS) { asianHigh = Math.max(asianHigh, b.high); asianLow = Math.min(asianLow, b.low) }
+    if (b.ts >= today0 + LONDON_START_MS && b.ts < today0 + LONDON_END_MS) {
+      londonHigh = Math.max(londonHigh, b.high); londonLow = Math.min(londonLow, b.low)
+    }
   }
   if (cumVol > 0) {
     const vwap = cumPv / cumVol
@@ -112,6 +106,32 @@ export function computeConfluence(
   }
   if (todays.length) out.cvd = cvd
   if (Number.isFinite(asianHigh)) { out.asian_high = asianHigh; out.asian_low = asianLow }
+  if (Number.isFinite(londonHigh)) { out.london_high = londonHigh; out.london_low = londonLow }
+
+  // Liquidity sweeps: PDH/PDL and post-07:00 UTC Asian High/Low sweeps (signature XAU London/NY stop hunts)
+  for (const tf of ['1m', '5m'] as const) {
+    const list = bars[tf]
+    const prev = list.at(-2)
+    const live = list.at(-1)
+    if (out.pdh !== null && out.pdl !== null) {
+      if (prev?.is_closed) {
+        if (prev.high > out.pdh && prev.close < out.pdh) { out.pdh_sweep = true; out.sweep_detail = `${tf} PDH sweep rejected` }
+        if (prev.low < out.pdl && prev.close > out.pdl) { out.pdl_sweep = true; out.sweep_detail = `${tf} PDL sweep reclaimed` }
+      }
+      if (live && (live.high > out.pdh || live.low < out.pdl)) out.sweep_testing = true
+    }
+    if (nowMs >= today0 + ASIAN_END_MS && out.asian_high !== null && out.asian_low !== null && prev?.is_closed && prev.ts >= today0 + ASIAN_END_MS) {
+      if (prev.high > out.asian_high && prev.close < out.asian_high) {
+        out.asian_high_sweep = true
+        out.sweep_detail ??= `${tf} Asian High sweep rejected`
+      }
+      if (prev.low < out.asian_low && prev.close > out.asian_low) {
+        out.asian_low_sweep = true
+        out.sweep_detail ??= `${tf} Asian Low sweep reclaimed`
+      }
+    }
+  }
+  out.sweep_alert = out.pdh_sweep || out.pdl_sweep || out.asian_high_sweep || out.asian_low_sweep
 
   // CVD divergence at PDH / PDL / Asian range boundaries (last 60 minutes split into two halves)
   if (todays.length >= 60) {
@@ -143,7 +163,6 @@ export function computeConfluence(
   out.oi_delta_xau = oi.dOi
   out.oi_price_delta = oi.dPx
 
-  // 1m–4h delta & trend alignment matrix
   let score = 0
   for (const tf of TFS) {
     const list = bars[tf]

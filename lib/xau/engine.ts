@@ -1,14 +1,15 @@
 import { CHANNEL_TO_TF, FETCH_PLAN, INDEX_ID, INST_ID, MAX_BUFFER, OKX_BAR, TFS, TF_MS, WS_URLS, type Tf } from './constants'
+import { calibrateOptimalSettings, emptyBacktestReport, runWalkForwardBacktest } from './backtest'
 import { classifyOi, computeConfluence, emptyConfluence, type OiSample } from './confluence'
 import { commitClosedBar, emptyIndicators, initIndicators, projectLive } from './indicators'
 import { addFlow, applyEstimatedFlow, compute1mHistoricalOrderflow, mergeBatches, parseRow, rollup1mDeltaToHtf, type CandleRow } from './orderflow'
 import { okxGet } from './rest'
-import { DEFAULT_SETTINGS, loadSettings, playLockChime, saveSettings } from './quant'
+import { computeOrderBookL5, computeTapeMicrostructure, DEFAULT_SETTINGS, emptyOrderBookL5, emptyTapeMicro, loadSettings, playLockChime, saveSettings } from './quant'
 import { loadTodayFlow, persistClosed1m, pruneOldFlow } from './ring-buffer'
 import { emptyCard, onCardBarClose, updateAll8ScalpTradeCards, type Bbo, type Consensus } from './scalp-cards'
 import { loadLocks, saveLocks, type PersistedCard } from './seal'
 import { OkxSocket } from './socket'
-import { emptyFlow, type Confluence, type FeedStatus, type Flow, type IndicatorState, type Liquidation, type OkxTrade, type ResolvedSignal, type ScalpCard, type TapePrint, type TerminalSettings, type XBar } from './types'
+import { emptyFlow, type BacktestReport, type Confluence, type FeedStatus, type Flow, type IndicatorState, type Liquidation, type OkxTrade, type OrderBookL5, type ResolvedSignal, type ScalpCard, type TapeMicrostructure, type TapePrint, type TerminalSettings, type XBar } from './types'
 
 type Msg = { arg?: { channel?: string; instId?: string; instType?: string }; data?: unknown[]; event?: string; msg?: string; code?: string }
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -28,6 +29,9 @@ export type EngineSnapshot = {
   nowSyncedMs: number
   lastPrice: number
   bbo: Bbo
+  book: OrderBookL5
+  micro: TapeMicrostructure
+  backtest: BacktestReport
   mark: { markPx: number; ts: number } | null
   index: { idxPx: number; open24h: number; high24h: number; low24h: number; sodUtc0: number; ts: number } | null
   funding: { fundingRate: number; nextFundingRate: number | null; fundingTime: number; ts: number } | null
@@ -63,6 +67,9 @@ export class XauEngine {
   private cards = perTf<ScalpCard>(emptyCard)
   private history: ResolvedSignal[] = []
   private bbo: Bbo = { bid: 0, ask: 0, bid_qty: 0, ask_qty: 0, spread: 0, ts: 0 }
+  private book: OrderBookL5 = emptyOrderBookL5()
+  private micro: TapeMicrostructure = emptyTapeMicro()
+  private backtest: BacktestReport = emptyBacktestReport()
   private ctVal = 0
   private tickSz = 0
   private clockOffsetMs = 0
@@ -123,6 +130,7 @@ export class XauEngine {
         op: 'subscribe',
         args: [
           { channel: 'bbo-tbt', instId: INST_ID },
+          { channel: 'books5', instId: INST_ID },
           { channel: 'trades', instId: INST_ID },
           { channel: 'liquidation-orders', instType: 'SWAP' },
           { channel: 'mark-price', instId: INST_ID },
@@ -142,8 +150,16 @@ export class XauEngine {
   updateSettings(patch: Partial<TerminalSettings>) {
     this.settings = { ...this.settings, ...patch }
     saveSettings(this.settings)
-    if (this.hydrated) this.recompute(false)
-    else this.scheduleEmit()
+    if (this.hydrated) {
+      this.backtest = runWalkForwardBacktest(this.bars, this.settings, this.nowSynced())
+      this.recompute(false)
+    } else this.scheduleEmit()
+  }
+
+  autoCalibrate() {
+    if (!this.hydrated) return
+    const best = calibrateOptimalSettings(this.bars, this.settings, this.nowSynced())
+    this.updateSettings(best)
   }
 
   // ───────────────────────────── lifecycle ─────────────────────────────
@@ -235,6 +251,7 @@ export class XauEngine {
       this.queue = []
       for (const frame of queued) this.dispatch(frame)
       this.setStep(5, 'done', `${queued.length} buffered frames drained`)
+      this.backtest = runWalkForwardBacktest(this.bars, this.settings, this.nowSynced())
       this.recompute(true)
       this.startTimers()
     } catch (err) {
@@ -400,6 +417,7 @@ export class XauEngine {
     switch (channel) {
       case 'trades': this.handleTrades(msg.data as OkxTrade[]); break
       case 'bbo-tbt': this.handleBbo(msg.data[0] as { bids?: string[][]; asks?: string[][]; ts: string }); break
+      case 'books5': this.handleBooks5(msg.data[0] as { bids?: string[][]; asks?: string[][]; ts: string }); break
       case 'liquidation-orders': this.handleLiquidations(msg.data as { instId: string; details: { side: string; posSide: string; sz: string; bkPx: string; ts: string }[] }[]); return
       case 'mark-price': { const d = msg.data[0] as { markPx: string; ts: string }; this.mark = { markPx: Number.parseFloat(d.markPx), ts: Number.parseInt(d.ts, 10) }; break }
       case 'index-tickers': { const d = msg.data[0] as Record<string, string>; this.index = { idxPx: Number.parseFloat(d.idxPx), open24h: Number.parseFloat(d.open24h), high24h: Number.parseFloat(d.high24h), low24h: Number.parseFloat(d.low24h), sodUtc0: Number.parseFloat(d.sodUtc0), ts: Number.parseInt(d.ts, 10) }; break }
@@ -456,6 +474,20 @@ export class XauEngine {
     this.bbo.ts = Number.parseInt(d.ts, 10)
     if (this.bbo.bid > 0 && this.bbo.ask > 0) this.bbo.spread = this.bbo.ask - this.bbo.bid
     this.trackLatency(this.bbo.ts)
+  }
+
+  private handleBooks5(d: { bids?: string[][]; asks?: string[][]; ts: string }) {
+    if (!(this.ctVal > 0) || !d?.bids?.length || !d?.asks?.length) return
+    const ts = Number.parseInt(d.ts, 10)
+    this.book = computeOrderBookL5(d.bids, d.asks, this.ctVal, ts)
+    if (!this.bbo.ts || ts > this.bbo.ts) {
+      this.bbo.bid = this.book.bids[0].px
+      this.bbo.bid_qty = this.book.bids[0].qty_xau
+      this.bbo.ask = this.book.asks[0].px
+      this.bbo.ask_qty = this.book.asks[0].qty_xau
+      this.bbo.spread = this.bbo.ask - this.bbo.bid
+      this.bbo.ts = ts
+    }
   }
 
   private handleLiquidations(items: { instId: string; details: { side: string; posSide: string; sz: string; bkPx: string; ts: string }[] }[]) {
@@ -670,8 +702,9 @@ export class XauEngine {
       this.confluence = computeConfluence(this.bars, this.ind, price, now, classifyOi(this.oiSamples, now))
       this.confluenceAt = now
     }
+    this.micro = computeTapeMicrostructure(this.tape, now)
     this.consensus = updateAll8ScalpTradeCards({
-      bars: this.bars, ind: this.ind, bbo: this.bbo, confluence: this.confluence, feedStatus: this.feedStatus(),
+      bars: this.bars, ind: this.ind, bbo: this.bbo, book: this.book, micro: this.micro, confluence: this.confluence, feedStatus: this.feedStatus(),
       cards: this.cards, history: this.history, nowMs: now, settings: this.settings,
       onLock: sig => { if (this.settings.soundAlerts) playLockChime(sig.grade) },
     })
@@ -703,6 +736,9 @@ export class XauEngine {
       nowSyncedMs: now + this.clockOffsetMs,
       lastPrice: this.bars['1m'].at(-1)?.close ?? 0,
       bbo: { ...this.bbo },
+      book: this.book,
+      micro: this.micro,
+      backtest: this.backtest,
       mark: this.mark,
       index: this.index,
       funding: this.funding,

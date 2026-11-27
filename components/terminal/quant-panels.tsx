@@ -114,9 +114,9 @@ export function RegimeMatrixPanel({
               <th className="py-1.5 pr-2">TF</th>
               <th className="py-1.5 pr-2">REGIME</th>
               <th className="py-1.5 pr-2 text-right">ADX</th>
-              <th className="py-1.5 pr-2 text-right">+DI / -DI</th>
               <th className="py-1.5 pr-2 text-right">CHOP</th>
-              <th className="py-1.5 pr-2 text-right">VOL Z</th>
+              <th className="py-1.5 pr-2">P/D · OTE</th>
+              <th className="py-1.5 pr-2">SUPERTREND</th>
               <th className="py-1.5 pr-2">STRUCTURE</th>
               <th className="py-1.5 pr-2">ORDER BLOCK</th>
               <th className="py-1.5 text-right">GATES</th>
@@ -140,7 +140,9 @@ export function RegimeMatrixPanel({
                   <td className="py-1.5 pr-2 font-semibold text-foreground">{TF_LABEL[tf]}</td>
                   <td className="py-1.5 pr-2">
                     {reg ? (
-                      <span className={cn('rounded border px-1.5 py-0.5 text-[8px] font-medium', reg.cls)}>{reg.label}</span>
+                      <span className={cn('rounded border px-1.5 py-0.5 text-[8px] font-medium', q?.squeeze_fire ? 'border-primary/50 bg-primary/15 text-primary' : reg.cls)}>
+                        {q?.squeeze_fire ? 'SQZ FIRE' : reg.label}
+                      </span>
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
@@ -148,20 +150,22 @@ export function RegimeMatrixPanel({
                   <td className={cn('py-1.5 pr-2 text-right tabular-nums', q && q.adx >= 22 ? 'text-positive' : 'text-muted-foreground')}>
                     {q?.ready ? q.adx.toFixed(1) : '—'}
                   </td>
-                  <td className="py-1.5 pr-2 text-right tabular-nums">
-                    {q?.ready ? (
-                      <>
-                        <span className="text-positive">{q.plus_di.toFixed(0)}</span>
-                        <span className="mx-0.5 text-muted-foreground">/</span>
-                        <span className="text-negative">{q.minus_di.toFixed(0)}</span>
-                      </>
-                    ) : '—'}
-                  </td>
                   <td className={cn('py-1.5 pr-2 text-right tabular-nums', q && q.chop > 61.8 ? 'text-negative' : q && q.chop < 45 ? 'text-positive' : 'text-muted-foreground')}>
                     {q?.ready ? q.chop.toFixed(1) : '—'}
                   </td>
-                  <td className={cn('py-1.5 pr-2 text-right tabular-nums', q && q.vol_z >= 1 ? 'text-primary' : 'text-muted-foreground')}>
-                    {q?.ready ? num(q.vol_z, 2, true) : '—'}
+                  <td className="py-1.5 pr-2 tabular-nums">
+                    {q?.ready ? (
+                      <span className={q.pd_zone === 'DISCOUNT' ? 'text-positive' : q.pd_zone === 'PREMIUM' ? 'text-negative' : 'text-muted-foreground'}>
+                        {q.pd_zone.slice(0, 4)} {q.pd_pct.toFixed(0)}%{q.in_ote ? ' · OTE' : ''}
+                      </span>
+                    ) : '—'}
+                  </td>
+                  <td className="py-1.5 pr-2 tabular-nums">
+                    {q?.ready ? (
+                      <span className={q.supertrend_dir === 'LONG' ? 'text-positive' : 'text-negative'}>
+                        {q.supertrend_dir === 'LONG' ? '↑' : '↓'} {q.supertrend_level.toFixed(1)}
+                      </span>
+                    ) : '—'}
                   </td>
                   <td className={cn('py-1.5 pr-2', st.cls)}>
                     {st.label}
@@ -176,7 +180,7 @@ export function RegimeMatrixPanel({
                       <span className="text-muted-foreground">—</span>
                     )}
                   </td>
-                  <td className={cn('py-1.5 text-right tabular-nums', card.gates_passed === (card.gates.length || 10) ? 'font-semibold text-positive' : 'text-muted-foreground')}>
+                  <td className={cn('py-1.5 text-right tabular-nums', card.gates_passed === (card.gates.length || 12) ? 'font-semibold text-positive' : 'text-muted-foreground')}>
                     {card.gates.length ? `${card.gates_passed}/${card.gates.length}` : '—'}
                   </td>
                 </tr>

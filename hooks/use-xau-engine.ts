@@ -7,7 +7,11 @@ import type { TerminalSettings } from '@/lib/xau/types'
 const noopSubscribe = () => () => {}
 const nullSnapshot = () => null
 
-export function useXauEngine(): { snapshot: EngineSnapshot | null; updateSettings: (patch: Partial<TerminalSettings>) => void } {
+export function useXauEngine(): {
+  snapshot: EngineSnapshot | null
+  updateSettings: (patch: Partial<TerminalSettings>) => void
+  autoCalibrate: () => void
+} {
   const [engine, setEngine] = useState<XauEngine | null>(null)
   useEffect(() => {
     setEngine(acquireEngine())
@@ -17,5 +21,8 @@ export function useXauEngine(): { snapshot: EngineSnapshot | null; updateSetting
   const updateSettings = useCallback((patch: Partial<TerminalSettings>) => {
     engine?.updateSettings(patch)
   }, [engine])
-  return { snapshot, updateSettings }
+  const autoCalibrate = useCallback(() => {
+    engine?.autoCalibrate()
+  }, [engine])
+  return { snapshot, updateSettings, autoCalibrate }
 }
